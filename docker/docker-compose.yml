@@ -1,0 +1,43 @@
+version: "3.9"
+
+services:
+  # ── Ollama: reuses your LOCAL model cache (no re-download!) ────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      # Mounts your local ~/.ollama so models are already there
+      - ${HOME}/.ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # ── Test Runner ─────────────────────────────────────────────────────────────
+  test-runner:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: self-healing-tests
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen2.5-coder:3b
+      - PYTHONPATH=/app/src
+    volumes:
+      - ../reports:/app/reports
+      - ../reports/screenshots:/app/reports/screenshots 
+    command: >
+      pytest src/tests/ -v
+        --ollama-url=http://ollama:11434
+        --ollama-model=qwen2.5-coder:3b
+        --healing-report-dir=/app/reports
+        --screenshots-dir=/app/reports/screenshots
+        --tb=short
+        

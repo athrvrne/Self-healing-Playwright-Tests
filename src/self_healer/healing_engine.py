@@ -1,0 +1,300 @@
+"""
+Self-Healing Engine: Intercepts Playwright TimeoutErrors and uses
+a local Ollama LLM to suggest replacement selectors from the DOM snapshot.
+
+Screenshot behaviour:
+  BEFORE_<selector>_<ts>.png  — full-page shot at the moment the selector breaks
+  AFTER_<selector>_<ts>.png   — full-page shot after healing succeeds (element highlighted)
+  ELEMENT_<selector>_<ts>.png — tight crop of just the healed element
+  FAILED_<selector>_<ts>.png  — full-page shot when healing itself fails
+"""
+import json
+import re
+import time
+import logging
+from pathlib import Path
+from typing import Optional
+from dataclasses import dataclass, field, asdict
+from datetime import datetime
+
+import httpx
+from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
+
+
+# ── Data classes ──────────────────────────────────────────────────────────────
+
+@dataclass
+class HealingAttempt:
+    original_selector: str
+    element_purpose: str
+    suggested_selector: str
+    success: bool
+    timestamp: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    model_response_time_ms: float = 0.0
+    dom_size_chars: int = 0
+    screenshot_before: str = ""    # full-page shot when selector broke
+    screenshot_after: str = ""     # full-page shot after healing (element highlighted)
+    screenshot_element: str = ""   # tight crop of the healed element only
+
+
+@dataclass
+class HealingReport:
+    total_healings_attempted: int = 0
+    successful_healings: int = 0
+    failed_healings: int = 0
+    attempts: list = field(default_factory=list)
+
+    def record(self, attempt: HealingAttempt):
+        self.attempts.append(asdict(attempt))
+        self.total_healings_attempted += 1
+        if attempt.success:
+            self.successful_healings += 1
+        else:
+            self.failed_healings += 1
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), indent=2)
+
+
+# ── Ollama client ─────────────────────────────────────────────────────────────
+
+class OllamaClient:
+    """Thin client for the Ollama local LLM API."""
+
+    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5-coder:3b"):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+
+    def ask(self, prompt: str, timeout: int = 60) -> tuple[str, float]:
+        payload = {"model": self.model, "prompt": prompt, "stream": False}
+        start = time.perf_counter()
+        with httpx.Client(timeout=timeout) as client:
+            response = client.post(f"{self.base_url}/api/generate", json=payload)
+            response.raise_for_status()
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        return response.json().get("response", ""), elapsed_ms
+
+    def is_available(self) -> bool:
+        try:
+            with httpx.Client(timeout=5) as client:
+                r = client.get(f"{self.base_url}/api/tags")
+                return r.status_code == 200
+        except Exception:
+            return False
+
+
+# ── DOM helpers ───────────────────────────────────────────────────────────────
+
+def _compress_dom(html: str, max_chars: int = 8000) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "svg", "noscript", "head"]):
+        tag.decompose()
+    KEEP_ATTRS = {"id", "class", "name", "type", "placeholder",
+                  "aria-label", "data-testid", "href", "role", "value"}
+    for tag in soup.find_all(True):
+        for attr in [a for a in tag.attrs if a not in KEEP_ATTRS]:
+            del tag[attr]
+    compressed = str(soup)
+    if len(compressed) > max_chars:
+        compressed = compressed[:max_chars] + "\n<!-- DOM truncated -->"
+    return compressed
+
+
+def _build_prompt(element_purpose: str, original_selector: str, dom_snapshot: str) -> str:
+    return f"""You are an expert frontend engineer specializing in test automation.
+
+A Playwright test failed because the CSS selector "{original_selector}" no longer exists in the DOM.
+The element's purpose is: "{element_purpose}"
+
+Analyze the following DOM snapshot and find the BEST selector for this element.
+
+DOM SNAPSHOT:
+{dom_snapshot}
+
+Rules:
+1. Prefer data-testid, aria-label, id, or name attributes (most stable).
+2. Fall back to semantic CSS selectors only if needed.
+3. Do NOT use positional selectors like :nth-child unless absolutely necessary.
+4. Return ONLY a JSON object with this exact shape — no explanation, no markdown:
+{{"selector": "YOUR_SELECTOR_HERE", "confidence": "high|medium|low", "reasoning": "one sentence"}}
+"""
+
+
+def _extract_json(raw: str) -> Optional[dict]:
+    match = re.search(r'\{[^{}]+\}', raw, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group())
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+def _safe_label(selector: str, max_len: int = 40) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", selector)[:max_len]
+
+
+# ── Healing engine ────────────────────────────────────────────────────────────
+
+class HealingEngine:
+    """
+    Drop-in healing layer for Playwright.
+
+    On a selector failure it:
+      1. Takes a BEFORE screenshot (broken state)
+      2. Compresses the DOM and asks the LLM for a replacement selector
+      3. Validates the suggestion in Playwright
+      4. Highlights the found element with a red outline
+      5. Takes an AFTER full-page screenshot + a tight element crop
+      6. Caches the result so the same selector is not re-healed
+    """
+
+    def __init__(
+        self,
+        page,
+        ollama_url: str = "http://localhost:11434",
+        model: str = "qwen2.5-coder:3b",
+        report: Optional[HealingReport] = None,
+        screenshot_dir: Optional[str] = "reports/screenshots",
+    ):
+        self.page = page
+        self.ollama = OllamaClient(base_url=ollama_url, model=model)
+        self.report = report or HealingReport()
+        self._cache: dict[str, str] = {}
+        self.screenshot_dir = Path(screenshot_dir) if screenshot_dir else None
+        if self.screenshot_dir:
+            self.screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── Screenshot helpers ────────────────────────────────────────────────────
+
+    async def _screenshot_fullpage(self, label: str) -> str:
+        if not self.screenshot_dir:
+            return ""
+        ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")
+        path = self.screenshot_dir / f"{label}_{ts}.png"
+        await self.page.screenshot(path=str(path), full_page=True)
+        logger.info(f"📸 Screenshot saved: {path.name}")
+        return str(path)
+
+    async def _screenshot_element(self, locator, label: str) -> str:
+        if not self.screenshot_dir:
+            return ""
+        ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")
+        path = self.screenshot_dir / f"{label}_{ts}.png"
+        try:
+            await locator.screenshot(path=str(path))
+            logger.info(f"📸 Element crop saved: {path.name}")
+        except Exception:
+            await self.page.screenshot(path=str(path), full_page=True)
+            logger.info(f"📸 Fallback full-page saved: {path.name}")
+        return str(path)
+
+    async def _highlight_element(self, locator) -> None:
+        """Draw a red outline around the healed element for visual debugging."""
+        try:
+            await locator.evaluate(
+                """el => {
+                    el.style.outline = '3px solid red';
+                    el.style.outlineOffset = '2px';
+                    el.style.backgroundColor = 'rgba(255, 0, 0, 0.08)';
+                }"""
+            )
+        except Exception:
+            pass
+
+    async def _remove_highlight(self, locator) -> None:
+        try:
+            await locator.evaluate(
+                """el => {
+                    el.style.outline = '';
+                    el.style.outlineOffset = '';
+                    el.style.backgroundColor = '';
+                }"""
+            )
+        except Exception:
+            pass
+
+    # ── Core find / heal ──────────────────────────────────────────────────────
+
+    async def find(self, selector: str, purpose: str, timeout: int = 5000):
+        if selector in self._cache:
+            healed = self._cache[selector]
+            logger.info(f"🔄 Cache hit: '{selector}' -> '{healed}'")
+            return self.page.locator(healed)
+
+        try:
+            locator = self.page.locator(selector)
+            await locator.wait_for(state="attached", timeout=timeout)
+            return locator
+        except Exception:
+            logger.warning(f"⚠️  Selector failed: '{selector}' — initiating healing for: {purpose}")
+            return await self._heal(selector, purpose, timeout)
+
+    async def _heal(self, original_selector: str, purpose: str, timeout: int):
+        label = _safe_label(original_selector)
+
+        # 1. BEFORE — capture the broken state
+        screenshot_before = await self._screenshot_fullpage(f"BEFORE_{label}")
+
+        # 2. Query the LLM
+        dom_html = await self.page.content()
+        compressed_dom = _compress_dom(dom_html)
+        prompt = _build_prompt(purpose, original_selector, compressed_dom)
+
+        logger.info(f"🤖 Querying {self.ollama.model}...")
+        raw_response, elapsed_ms = self.ollama.ask(prompt)
+
+        parsed = _extract_json(raw_response)
+        suggested_selector = parsed.get("selector") if parsed else None
+        confidence = parsed.get("confidence", "unknown") if parsed else "unknown"
+        reasoning = parsed.get("reasoning", "") if parsed else ""
+
+        # 3. Validate + screenshot
+        success = False
+        screenshot_after = ""
+        screenshot_element = ""
+
+        if suggested_selector:
+            try:
+                locator = self.page.locator(suggested_selector)
+                await locator.wait_for(state="attached", timeout=timeout)
+                success = True
+                self._cache[original_selector] = suggested_selector
+
+                logger.info(
+                    f"✅ Healed! '{original_selector}' -> '{suggested_selector}' "
+                    f"[{confidence} confidence] — {reasoning}"
+                )
+
+                # Highlight → full-page AFTER → element crop → remove highlight
+                await self._highlight_element(locator)
+                screenshot_after = await self._screenshot_fullpage(f"AFTER_{label}")
+                screenshot_element = await self._screenshot_element(locator, f"ELEMENT_{label}")
+                await self._remove_highlight(locator)
+
+            except Exception:
+                logger.error(f"❌ Suggested selector '{suggested_selector}' also failed.")
+                screenshot_after = await self._screenshot_fullpage(f"FAILED_{label}")
+
+        attempt = HealingAttempt(
+            original_selector=original_selector,
+            element_purpose=purpose,
+            suggested_selector=suggested_selector or "NONE",
+            success=success,
+            model_response_time_ms=round(elapsed_ms, 2),
+            dom_size_chars=len(compressed_dom),
+            screenshot_before=screenshot_before,
+            screenshot_after=screenshot_after,
+            screenshot_element=screenshot_element,
+        )
+        self.report.record(attempt)
+
+        if success:
+            return self.page.locator(suggested_selector)
+
+        raise RuntimeError(
+            f"Self-healing failed for '{original_selector}' (purpose: {purpose}). "
+            f"LLM suggested '{suggested_selector}' which also did not match."
+        )
