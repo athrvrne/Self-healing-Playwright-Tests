@@ -13,6 +13,7 @@ from self_healer.healing_engine import (
     HealingEngine,
     HealingReport,
     OllamaProvider,
+    AnthropicProvider,
 )
 
 
@@ -177,3 +178,52 @@ async def test_healing_engine_no_healing_needed():
         mock_ask.assert_not_called()
 
     assert report.total_healings_attempted == 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# AnthropicProvider
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_anthropic_provider_available_when_key_set():
+    provider = AnthropicProvider(api_key="sk-ant-fake-key")
+    assert provider.is_available() is True
+
+
+def test_anthropic_provider_unavailable_when_no_key():
+    provider = AnthropicProvider(api_key="")
+    assert provider.is_available() is False
+
+
+def test_anthropic_provider_name():
+    provider = AnthropicProvider(api_key="sk-ant-fake-key")
+    assert provider.name == "anthropic"
+
+
+def test_anthropic_provider_ask_returns_text_and_elapsed(monkeypatch):
+    import anthropic as anthropic_sdk
+
+    fake_text = '{"selector": "#login-btn", "confidence": "high", "reasoning": "has id"}'
+    fake_content = MagicMock()
+    fake_content.text = fake_text
+
+    fake_response = MagicMock()
+    fake_response.content = [fake_content]
+
+    fake_messages = MagicMock()
+    fake_messages.create = MagicMock(return_value=fake_response)
+
+    fake_client = MagicMock()
+    fake_client.messages = fake_messages
+
+    monkeypatch.setattr(anthropic_sdk, "Anthropic", lambda **kwargs: fake_client)
+
+    provider = AnthropicProvider(api_key="sk-ant-fake-key", model="claude-haiku-4-5-20251001")
+    text, elapsed_ms = provider.ask("test prompt")
+
+    assert text == fake_text
+    assert elapsed_ms >= 0
+    fake_messages.create.assert_called_once_with(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=256,
+        messages=[{"role": "user", "content": "test prompt"}],
+    )

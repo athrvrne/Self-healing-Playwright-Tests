@@ -101,6 +101,33 @@ class OllamaProvider:
 OllamaClient = OllamaProvider  # backwards-compat alias
 
 
+# ── Anthropic provider ────────────────────────────────────────────────────────
+
+class AnthropicProvider:
+    """Cloud LLM backend using the Anthropic Messages API."""
+
+    name = "anthropic"
+
+    def __init__(self, api_key: str, model: str = "claude-haiku-4-5-20251001"):
+        self.api_key = api_key
+        self.model = model
+
+    def ask(self, prompt: str, timeout: int = 60) -> tuple[str, float]:
+        import anthropic
+        start = time.perf_counter()
+        client = anthropic.Anthropic(api_key=self.api_key)
+        message = client.messages.create(
+            model=self.model,
+            max_tokens=256,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        return message.content[0].text, elapsed_ms
+
+    def is_available(self) -> bool:
+        return bool(self.api_key)
+
+
 # ── DOM helpers ───────────────────────────────────────────────────────────────
 
 def _compress_dom(html: str, max_chars: int = 8000) -> str:
