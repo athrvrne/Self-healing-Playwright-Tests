@@ -9,7 +9,7 @@ from datetime import datetime
 from playwright.async_api import async_playwright
 
 from self_healer.page_wrapper import SelfHealingPage
-from self_healer.healing_engine import HealingReport
+from self_healer.healing_engine import HealingReport, create_provider
 
 
 # ── CLI options ───────────────────────────────────────────────────────────────
@@ -17,6 +17,13 @@ from self_healer.healing_engine import HealingReport
 def pytest_addoption(parser):
     parser.addoption("--ollama-url", default="http://localhost:11434")
     parser.addoption("--ollama-model", default="qwen2.5-coder:3b")
+    parser.addoption("--llm-provider", default="ollama",
+                     choices=["ollama", "anthropic", "auto"],
+                     help="LLM backend to use for healing")
+    parser.addoption("--anthropic-model", default="claude-haiku-4-5-20251001",
+                     help="Anthropic Claude model ID")
+    parser.addoption("--anthropic-api-key", default=None,
+                     help="Anthropic API key (falls back to ANTHROPIC_API_KEY env var)")
     parser.addoption("--healing-report-dir", default="reports")
     parser.addoption("--screenshot-dir", default="reports/screenshots",
                      help="Directory for BEFORE/AFTER/ELEMENT healing screenshots")
@@ -34,10 +41,21 @@ def healing_report():
 
 @pytest_asyncio.fixture
 async def healing_page(request, healing_report):
-    ollama_url    = request.config.getoption("--ollama-url")
-    model         = request.config.getoption("--ollama-model")
-    screenshot_dir = request.config.getoption("--screenshot-dir")
-    headless      = request.config.getoption("--headless").lower() != "false"
+    ollama_url      = request.config.getoption("--ollama-url")
+    ollama_model    = request.config.getoption("--ollama-model")
+    llm_provider    = request.config.getoption("--llm-provider")
+    anthropic_model = request.config.getoption("--anthropic-model")
+    anthropic_key   = request.config.getoption("--anthropic-api-key")
+    screenshot_dir  = request.config.getoption("--screenshot-dir")
+    headless        = request.config.getoption("--headless").lower() != "false"
+
+    llm = create_provider(
+        provider=llm_provider,
+        ollama_url=ollama_url,
+        ollama_model=ollama_model,
+        anthropic_api_key=anthropic_key,
+        anthropic_model=anthropic_model,
+    )
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=headless)
@@ -46,8 +64,7 @@ async def healing_page(request, healing_report):
 
         page = SelfHealingPage(
             page=raw_page,
-            ollama_url=ollama_url,
-            model=model,
+            llm=llm,
             report=healing_report,
             screenshot_dir=screenshot_dir,
         )
