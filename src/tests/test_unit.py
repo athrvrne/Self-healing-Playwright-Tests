@@ -6,13 +6,13 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from healer.healing_engine import (
+from self_healer.healing_engine import (
     _compress_dom,
     _extract_json,
     _build_prompt,
     HealingEngine,
     HealingReport,
-    OllamaClient,
+    OllamaProvider,
 )
 
 
@@ -89,7 +89,7 @@ def test_build_prompt_contains_key_parts():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_healing_report_tracking():
-    from healer.healing_engine import HealingAttempt
+    from self_healer.healing_engine import HealingAttempt
     report = HealingReport()
     report.record(HealingAttempt(
         original_selector="#a", element_purpose="btn",
@@ -107,12 +107,12 @@ def test_healing_report_tracking():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OllamaClient availability check
+# OllamaProvider availability check
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_ollama_client_unavailable():
-    client = OllamaClient(base_url="http://localhost:99999")
-    assert client.is_available() is False
+def test_ollama_provider_unavailable():
+    provider = OllamaProvider(base_url="http://localhost:99999")
+    assert provider.is_available() is False
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -13,7 +13,7 @@ import re
 import time
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Protocol, runtime_checkable
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
@@ -58,10 +58,22 @@ class HealingReport:
         return json.dumps(asdict(self), indent=2)
 
 
-# ── Ollama client ─────────────────────────────────────────────────────────────
+# ── LLM provider protocol ─────────────────────────────────────────────────────────────
 
-class OllamaClient:
+@runtime_checkable
+class LLMProvider(Protocol):
+    name: str
+
+    def ask(self, prompt: str, timeout: int = 60) -> tuple[str, float]: ...
+    def is_available(self) -> bool: ...
+
+
+# ── Ollama provider ───────────────────────────────────────────────────────────
+
+class OllamaProvider:
     """Thin client for the Ollama local LLM API."""
+
+    name = "ollama"
 
     def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5-coder:3b"):
         self.base_url = base_url.rstrip("/")
@@ -83,6 +95,9 @@ class OllamaClient:
                 return r.status_code == 200
         except Exception:
             return False
+
+
+OllamaClient = OllamaProvider  # backwards-compat alias
 
 
 # ── DOM helpers ───────────────────────────────────────────────────────────────
