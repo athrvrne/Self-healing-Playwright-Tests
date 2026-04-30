@@ -14,6 +14,7 @@ from self_healer.healing_engine import (
     HealingReport,
     OllamaProvider,
     AnthropicProvider,
+    create_provider,
 )
 
 
@@ -227,3 +228,50 @@ def test_anthropic_provider_ask_returns_text_and_elapsed(monkeypatch):
         max_tokens=256,
         messages=[{"role": "user", "content": "test prompt"}],
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# create_provider factory
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_create_provider_ollama_explicit():
+    provider = create_provider(provider="ollama")
+    assert isinstance(provider, OllamaProvider)
+    assert provider.name == "ollama"
+
+
+def test_create_provider_anthropic_explicit():
+    provider = create_provider(provider="anthropic", anthropic_api_key="sk-ant-fake")
+    assert isinstance(provider, AnthropicProvider)
+    assert provider.name == "anthropic"
+
+
+def test_create_provider_anthropic_requires_key():
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        create_provider(provider="anthropic", anthropic_api_key=None)
+
+
+def test_create_provider_auto_uses_anthropic_when_key_in_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-env")
+    provider = create_provider(provider="auto")
+    assert isinstance(provider, AnthropicProvider)
+    assert provider.api_key == "sk-ant-from-env"
+
+
+def test_create_provider_auto_uses_ollama_when_no_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    provider = create_provider(provider="auto")
+    assert isinstance(provider, OllamaProvider)
+
+
+def test_create_provider_flag_key_takes_precedence_over_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-env")
+    provider = create_provider(provider="anthropic", anthropic_api_key="sk-ant-from-flag")
+    assert isinstance(provider, AnthropicProvider)
+    assert provider.api_key == "sk-ant-from-flag"
+
+
+def test_create_provider_default_is_ollama(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    provider = create_provider(provider="ollama")
+    assert isinstance(provider, OllamaProvider)

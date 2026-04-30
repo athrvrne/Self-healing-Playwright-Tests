@@ -128,6 +128,34 @@ class AnthropicProvider:
         return bool(self.api_key)
 
 
+# ── Provider factory ──────────────────────────────────────────────────────────
+
+def create_provider(
+    provider: str = "ollama",
+    ollama_url: str = "http://localhost:11434",
+    ollama_model: str = "qwen2.5-coder:3b",
+    anthropic_api_key: Optional[str] = None,
+    anthropic_model: str = "claude-haiku-4-5-20251001",
+) -> LLMProvider:
+    import os
+    resolved_key = anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY")
+
+    if provider == "anthropic":
+        if not resolved_key:
+            raise ValueError(
+                "Anthropic provider selected but no API key found. "
+                "Set ANTHROPIC_API_KEY env var or pass --anthropic-api-key."
+            )
+        return AnthropicProvider(api_key=resolved_key, model=anthropic_model)
+
+    if provider == "auto":
+        if resolved_key:
+            return AnthropicProvider(api_key=resolved_key, model=anthropic_model)
+        return OllamaProvider(base_url=ollama_url, model=ollama_model)
+
+    return OllamaProvider(base_url=ollama_url, model=ollama_model)
+
+
 # ── DOM helpers ───────────────────────────────────────────────────────────────
 
 def _compress_dom(html: str, max_chars: int = 8000) -> str:
