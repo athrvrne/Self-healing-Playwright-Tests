@@ -106,6 +106,21 @@ def test_healing_report_tracking():
     assert len(data["attempts"]) == 2
 
 
+def test_healing_attempt_has_provider_field():
+    from self_healer.healing_engine import HealingAttempt
+    attempt = HealingAttempt(
+        original_selector="#a",
+        element_purpose="btn",
+        suggested_selector="#b",
+        success=True,
+        provider="anthropic",
+    )
+    report = HealingReport()
+    report.record(attempt)
+    result = json.loads(report.to_json())
+    assert result["attempts"][0]["provider"] == "anthropic"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # OllamaProvider availability check
 # ─────────────────────────────────────────────────────────────────────────────
