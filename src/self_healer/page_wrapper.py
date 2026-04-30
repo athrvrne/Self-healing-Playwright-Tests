@@ -5,18 +5,17 @@ automatically injects healing on every locator call.
 from typing import Optional
 from playwright.async_api import Page
 
-from .healing_engine import HealingEngine, HealingReport
+from .healing_engine import HealingEngine, HealingReport, LLMProvider
 
 
 class SelfHealingPage:
     """
-    Wraps a Playwright Page to provide automatic selector healing with screenshots.
+    Wraps a Playwright Page to provide automatic selector healing.
 
     Example:
         page = SelfHealingPage(
             raw_page,
-            ollama_url="http://localhost:11434",
-            model="qwen2.5-coder:3b",
+            llm=OllamaProvider(),
             screenshot_dir="reports/screenshots",
         )
         await page.goto("https://example.com")
@@ -26,8 +25,7 @@ class SelfHealingPage:
     def __init__(
         self,
         page: Page,
-        ollama_url: str = "http://localhost:11434",
-        model: str = "qwen2.5-coder:3b",
+        llm: LLMProvider,
         report: Optional[HealingReport] = None,
         screenshot_dir: Optional[str] = "reports/screenshots",
     ):
@@ -35,8 +33,7 @@ class SelfHealingPage:
         self.report = report or HealingReport()
         self._engine = HealingEngine(
             page=page,
-            ollama_url=ollama_url,
-            model=model,
+            llm=llm,
             report=self.report,
             screenshot_dir=screenshot_dir,
         )

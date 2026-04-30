@@ -170,13 +170,12 @@ class HealingEngine:
     def __init__(
         self,
         page,
-        ollama_url: str = "http://localhost:11434",
-        model: str = "qwen2.5-coder:3b",
+        llm: LLMProvider,
         report: Optional[HealingReport] = None,
         screenshot_dir: Optional[str] = "reports/screenshots",
     ):
         self.page = page
-        self.ollama = OllamaClient(base_url=ollama_url, model=model)
+        self.llm = llm
         self.report = report or HealingReport()
         self._cache: dict[str, str] = {}
         self.screenshot_dir = Path(screenshot_dir) if screenshot_dir else None
@@ -259,8 +258,8 @@ class HealingEngine:
         compressed_dom = _compress_dom(dom_html)
         prompt = _build_prompt(purpose, original_selector, compressed_dom)
 
-        logger.info(f"🤖 Querying {self.ollama.model}...")
-        raw_response, elapsed_ms = self.ollama.ask(prompt)
+        logger.info(f"🤖 Querying {self.llm.name}...")
+        raw_response, elapsed_ms = self.llm.ask(prompt)
 
         parsed = _extract_json(raw_response)
         suggested_selector = parsed.get("selector") if parsed else None
@@ -304,6 +303,7 @@ class HealingEngine:
             screenshot_before=screenshot_before,
             screenshot_after=screenshot_after,
             screenshot_element=screenshot_element,
+            provider=self.llm.name,
         )
         self.report.record(attempt)
 
