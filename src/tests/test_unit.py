@@ -153,13 +153,11 @@ async def test_healing_engine_uses_cache():
     mock_page.locator = MagicMock(side_effect=locator_side_effect)
 
     report = HealingReport()
-    engine = HealingEngine(page=mock_page, report=report)
+    engine = HealingEngine(page=mock_page, llm=OllamaProvider(), report=report)
 
-    # Inject cache directly
     engine._cache["#old"] = "#new"
 
     result = await engine.find("#old", "submit button")
-    # Should use cache — locator called with #new
     mock_page.locator.assert_called_with("#new")
 
 
@@ -172,9 +170,9 @@ async def test_healing_engine_no_healing_needed():
     mock_page.locator = MagicMock(return_value=locator)
 
     report = HealingReport()
-    engine = HealingEngine(page=mock_page, report=report)
+    engine = HealingEngine(page=mock_page, llm=OllamaProvider(), report=report)
 
-    with patch.object(engine.ollama, "ask") as mock_ask:
+    with patch.object(engine.llm, "ask") as mock_ask:
         await engine.find("#valid-selector", "a working button")
         mock_ask.assert_not_called()
 
