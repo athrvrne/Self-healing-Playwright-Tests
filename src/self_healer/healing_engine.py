@@ -37,6 +37,7 @@ class HealingAttempt:
     screenshot_before: str = ""    # full-page shot when selector broke
     screenshot_after: str = ""     # full-page shot after healing (element highlighted)
     screenshot_element: str = ""   # tight crop of the healed element only
+    provider: str = "ollama"
 
 
 @dataclass
