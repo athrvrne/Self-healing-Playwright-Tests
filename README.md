@@ -60,38 +60,32 @@ self-healing-framework/
 
 ## Quickstart
 
-### Option A: Docker (recommended)
+### Option 1: Unit tests only (no browser or LLM needed — easiest to start)
 
 ```bash
-# 1. Clone and enter
-git clone <your-repo>
-cd self-healing-framework
-
-# 2. Launch everything (pulls llama3 automatically ~4GB first time)
-docker compose -f docker/docker-compose.yml up --build
-
-# Reports land in ./reports/healing_report_<timestamp>.json
-```
-
-### Option B: Local
-
-```bash
-# 1. Install Ollama
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull llama3
-
-# 2. Install Python deps
 pip install -r requirements.txt
 playwright install chromium
+PYTHONPATH=src pytest src/tests/test_unit.py -v
+```
 
-# 3. Run tests
-export PYTHONPATH=src
-pytest src/tests/ -v \
+### Option 2: Full integration tests (requires Ollama running locally)
+
+```bash
+# Install and start Ollama
+brew install ollama        # or: curl -fsSL https://ollama.com/install.sh | sh
+ollama pull llama3         # ~4GB download
+
+# Run the tests
+PYTHONPATH=src pytest src/tests/ -v \
   --ollama-url=http://localhost:11434 \
   --ollama-model=llama3
+```
 
-# 4. Run unit tests only (no browser/LLM needed)
-pytest src/tests/test_unit.py -v
+### Option 3: Docker (everything bundled)
+
+```bash
+docker compose -f docker/docker-compose.yml up --build
+# Reports land in ./reports/healing_report_<timestamp>.json
 ```
 
 ---
