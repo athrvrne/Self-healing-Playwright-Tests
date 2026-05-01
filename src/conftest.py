@@ -41,13 +41,13 @@ def healing_report():
 
 @pytest_asyncio.fixture
 async def healing_page(request, healing_report):
-    ollama_url      = request.config.getoption("--ollama-url")
-    ollama_model    = request.config.getoption("--ollama-model")
-    llm_provider    = request.config.getoption("--llm-provider")
+    ollama_url = request.config.getoption("--ollama-url")
+    ollama_model = request.config.getoption("--ollama-model")
+    llm_provider = request.config.getoption("--llm-provider")
     anthropic_model = request.config.getoption("--anthropic-model")
-    anthropic_key   = request.config.getoption("--anthropic-api-key")
-    screenshot_dir  = request.config.getoption("--screenshot-dir")
-    headless        = request.config.getoption("--headless").lower() != "false"
+    anthropic_key = request.config.getoption("--anthropic-api-key")
+    screenshot_dir = request.config.getoption("--screenshot-dir")
+    headless = request.config.getoption("--headless").lower() != "false"
 
     llm = create_provider(
         provider=llm_provider,

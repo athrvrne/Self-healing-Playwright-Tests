@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(PYTHONPATH=src pytest src/tests/test_unit.py -v)",
+      "Bash(pip install *)",
+      "Bash(PYTHONPATH=src pytest src/tests/test_unit.py::test_create_provider_ollama_explicit -v)",
+      "Bash(python -c ' *)",
+      "Bash(python3 -c ' *)"
+    ]
+  }
+}
