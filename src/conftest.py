@@ -8,8 +8,8 @@ from pathlib import Path
 from datetime import datetime
 from playwright.async_api import async_playwright
 
-from self_healer.page_wrapper import SelfHealingPage
-from self_healer.healing_engine import HealingReport, create_provider
+from pytest_self_healer.page_wrapper import SelfHealingPage
+from pytest_self_healer.healing_engine import HealingReport, create_provider
 
 
 # ── CLI options ───────────────────────────────────────────────────────────────

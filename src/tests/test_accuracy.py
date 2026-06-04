@@ -15,11 +15,11 @@ import pytest
 import pytest_asyncio
 from playwright.async_api import async_playwright
 
-from healer.healing_engine import (
+from pytest_self_healer.healing_engine import (
     HealingEngine, HealingReport,
-    _compress_dom, _build_prompt, _extract_json, OllamaClient
+    _compress_dom, _build_prompt, _extract_json, OllamaProvider as OllamaClient
 )
-from healer.page_wrapper import SelfHealingPage
+from pytest_self_healer.page_wrapper import SelfHealingPage
 
 
 # ─────────────────────────────────────────────────────────────────────────────
