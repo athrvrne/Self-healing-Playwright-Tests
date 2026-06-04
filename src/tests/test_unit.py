@@ -6,7 +6,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from self_healer.healing_engine import (
+from pytest_self_healer.healing_engine import (
     _compress_dom,
     _extract_json,
     _build_prompt,
@@ -91,7 +91,7 @@ def test_build_prompt_contains_key_parts():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_healing_report_tracking():
-    from self_healer.healing_engine import HealingAttempt
+    from pytest_self_healer.healing_engine import HealingAttempt
     report = HealingReport()
     report.record(HealingAttempt(
         original_selector="#a", element_purpose="btn",
@@ -109,7 +109,7 @@ def test_healing_report_tracking():
 
 
 def test_healing_attempt_has_provider_field():
-    from self_healer.healing_engine import HealingAttempt
+    from pytest_self_healer.healing_engine import HealingAttempt
     attempt = HealingAttempt(
         original_selector="#a",
         element_purpose="btn",

@@ -1,0 +1,114 @@
+{
+  "version": "1.0",
+  "description": "Ground-truth cases for evaluating LLM selector-healing accuracy",
+  "cases": [
+    {
+      "id": "login-username",
+      "category": "login",
+      "difficulty": "easy",
+      "stale_selector": "#old-username-field",
+      "purpose": "username text input on login form",
+      "expected_selectors": ["#username", "[name='username']", "[aria-label='Username']", "input[name='username']"],
+      "html": "<html><body><form><input id=\"username\" name=\"username\" type=\"text\" placeholder=\"Username\" aria-label=\"Username\"><input id=\"password\" name=\"password\" type=\"password\" placeholder=\"Password\" aria-label=\"Password\"><button data-testid=\"login-btn\" type=\"submit\">Login</button></form></body></html>"
+    },
+    {
+      "id": "login-password",
+      "category": "login",
+      "difficulty": "easy",
+      "stale_selector": "#old-password-field",
+      "purpose": "password input on login form",
+      "expected_selectors": ["#password", "[name='password']", "[aria-label='Password']", "input[name='password']"],
+      "html": "<html><body><form><input id=\"username\" name=\"username\" type=\"text\" placeholder=\"Username\" aria-label=\"Username\"><input id=\"password\" name=\"password\" type=\"password\" placeholder=\"Password\" aria-label=\"Password\"><button data-testid=\"login-btn\" type=\"submit\">Login</button></form></body></html>"
+    },
+    {
+      "id": "login-submit-btn",
+      "category": "login",
+      "difficulty": "easy",
+      "stale_selector": ".submit-button",
+      "purpose": "login submit button",
+      "expected_selectors": ["[data-testid='login-btn']", "button[type='submit']", "button[data-testid='login-btn']"],
+      "html": "<html><body><form><input id=\"username\" name=\"username\" type=\"text\" placeholder=\"Username\" aria-label=\"Username\"><input id=\"password\" name=\"password\" type=\"password\" placeholder=\"Password\" aria-label=\"Password\"><button data-testid=\"login-btn\" type=\"submit\">Login</button></form></body></html>"
+    },
+    {
+      "id": "checkout-promo-input",
+      "category": "checkout",
+      "difficulty": "medium",
+      "stale_selector": "#coupon-input",
+      "purpose": "promo code input field in checkout",
+      "expected_selectors": ["#promo-code", "[name='promo']", "[aria-label='Promo code input']"],
+      "html": "<html><body><div class=\"cart-summary\"><input id=\"promo-code\" name=\"promo\" placeholder=\"Promo code\" aria-label=\"Promo code input\"><button data-testid=\"apply-promo\" class=\"btn-primary\">Apply</button><button data-testid=\"checkout-btn\" class=\"btn-success\">Proceed to Checkout</button></div></body></html>"
+    },
+    {
+      "id": "checkout-proceed-btn",
+      "category": "checkout",
+      "difficulty": "medium",
+      "stale_selector": ".checkout-button",
+      "purpose": "proceed to checkout button",
+      "expected_selectors": ["[data-testid='checkout-btn']", "button[data-testid='checkout-btn']"],
+      "html": "<html><body><div class=\"cart-summary\"><input id=\"promo-code\" name=\"promo\" placeholder=\"Promo code\" aria-label=\"Promo code input\"><button data-testid=\"apply-promo\" class=\"btn-primary\">Apply</button><button data-testid=\"checkout-btn\" class=\"btn-success\">Proceed to Checkout</button></div></body></html>"
+    },
+    {
+      "id": "search-input",
+      "category": "search",
+      "difficulty": "easy",
+      "stale_selector": "#q",
+      "purpose": "search input field in the header",
+      "expected_selectors": ["#search-input", "[name='q']", "[aria-label='Search products']"],
+      "html": "<html><body><header><input id=\"search-input\" name=\"q\" type=\"search\" aria-label=\"Search products\" placeholder=\"Search...\"><button data-testid=\"search-submit\" aria-label=\"Submit search\">Search</button></header></body></html>"
+    },
+    {
+      "id": "search-submit-btn",
+      "category": "search",
+      "difficulty": "easy",
+      "stale_selector": ".search-btn",
+      "purpose": "search submit button",
+      "expected_selectors": ["[data-testid='search-submit']", "[aria-label='Submit search']"],
+      "html": "<html><body><header><input id=\"search-input\" name=\"q\" type=\"search\" aria-label=\"Search products\" placeholder=\"Search...\"><button data-testid=\"search-submit\" aria-label=\"Submit search\">Search</button></header></body></html>"
+    },
+    {
+      "id": "nav-contact-link",
+      "category": "navigation",
+      "difficulty": "easy",
+      "stale_selector": "a.nav-contact",
+      "purpose": "contact navigation link",
+      "expected_selectors": ["[data-testid='nav-contact']", "[aria-label='Contact']", "a[href='/contact']"],
+      "html": "<html><body><nav><a href=\"/home\" data-testid=\"nav-home\" aria-label=\"Home\">Home</a><a href=\"/about\" data-testid=\"nav-about\" aria-label=\"About\">About</a><a href=\"/contact\" data-testid=\"nav-contact\" aria-label=\"Contact\">Contact</a></nav></body></html>"
+    },
+    {
+      "id": "modal-close-btn",
+      "category": "modal",
+      "difficulty": "medium",
+      "stale_selector": ".modal-x",
+      "purpose": "close button on confirmation modal",
+      "expected_selectors": ["[aria-label='Close modal']", "button[data-testid='modal-close']", ".modal button[aria-label='Close']"],
+      "html": "<html><body><div class=\"modal\" role=\"dialog\" aria-label=\"Confirm action\"><h2>Are you sure?</h2><p>This action cannot be undone.</p><button data-testid=\"modal-close\" aria-label=\"Close modal\">X</button><button data-testid=\"modal-confirm\">Confirm</button></div></body></html>"
+    },
+    {
+      "id": "modal-confirm-btn",
+      "category": "modal",
+      "difficulty": "medium",
+      "stale_selector": "#confirm-action",
+      "purpose": "confirm action button inside modal",
+      "expected_selectors": ["[data-testid='modal-confirm']", "button[data-testid='modal-confirm']"],
+      "html": "<html><body><div class=\"modal\" role=\"dialog\" aria-label=\"Confirm action\"><h2>Are you sure?</h2><p>This action cannot be undone.</p><button data-testid=\"modal-close\" aria-label=\"Close modal\">X</button><button data-testid=\"modal-confirm\">Confirm</button></div></body></html>"
+    },
+    {
+      "id": "profile-avatar",
+      "category": "profile",
+      "difficulty": "hard",
+      "stale_selector": "#user-avatar-img",
+      "purpose": "user profile avatar image in top navigation",
+      "expected_selectors": ["img[alt='User avatar']", "[data-testid='user-avatar']", "img[data-testid='user-avatar']"],
+      "html": "<html><body><nav><div class=\"user-menu\"><img data-testid=\"user-avatar\" src=\"/avatar.png\" alt=\"User avatar\" class=\"rounded-full w-8 h-8\"><span class=\"username\">johndoe</span></div></nav></body></html>"
+    },
+    {
+      "id": "table-row-edit-btn",
+      "category": "data-table",
+      "difficulty": "hard",
+      "stale_selector": "tr:nth-child(1) .edit",
+      "purpose": "edit button for the first row in the users data table",
+      "expected_selectors": ["tr:first-child [data-testid='edit-btn']", "tr:first-child button[aria-label='Edit row']"],
+      "html": "<html><body><table><thead><tr><th>Name</th><th>Email</th><th>Actions</th></tr></thead><tbody><tr><td>Alice</td><td>alice@example.com</td><td><button data-testid=\"edit-btn\" aria-label=\"Edit row\">Edit</button><button data-testid=\"delete-btn\" aria-label=\"Delete row\">Delete</button></td></tr><tr><td>Bob</td><td>bob@example.com</td><td><button data-testid=\"edit-btn\" aria-label=\"Edit row\">Edit</button><button data-testid=\"delete-btn\" aria-label=\"Delete row\">Delete</button></td></tr></tbody></table></body></html>"
+    }
+  ]
+}
