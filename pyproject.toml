@@ -7,12 +7,13 @@ name = "pytest-self-healer"
 version = "0.1.0"
 description = "Auto-heal broken Playwright selectors using a local or cloud LLM"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 license = { text = "MIT" }
 keywords = ["pytest", "playwright", "self-healing", "test-automation", "llm", "ollama"]
 classifiers = [
     "Framework :: Pytest",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -38,7 +39,7 @@ Homepage = "https://github.com/atharvarr/pytest-self-healer"
 Issues = "https://github.com/atharvarr/pytest-self-healer/issues"
 
 # ── This is the magic line: registers the plugin with pytest automatically ───
-[project.entry_points."pytest11"]
+[project.entry-points."pytest11"]
 self-healer = "pytest_self_healer.plugin"
 
 # ── Tell hatchling where the package lives ────────────────────────────────────
