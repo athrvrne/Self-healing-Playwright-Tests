@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytest-self-healer"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Auto-heal broken Playwright selectors using a local or cloud LLM"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -42,9 +42,29 @@ Issues = "https://github.com/atharvarr/pytest-self-healer/issues"
 [project.entry-points."pytest11"]
 self-healer = "pytest_self_healer.plugin"
 
+# ── Single-source the version from the package's __init__.py ──────────────────
+[tool.hatch.version]
+path = "src/pytest_self_healer/__init__.py"
+
 # ── Tell hatchling where the package lives ────────────────────────────────────
 [tool.hatch.build.targets.wheel]
 packages = ["src/pytest_self_healer"]
+
+# ── Scope the sdist: ship source + docs, exclude personal/dev cruft ───────────
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/pytest_self_healer",
+    "src/tests",
+    "src/evals",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+    "requirements.txt",
+    "Dockerfile",
+    "docker",
+    "docs/PROJECT_WRITEUP.md",
+    "docs/architecture.svg",
+]
 
 # ── Default pytest settings for developing this plugin itself ─────────────────
 [tool.pytest.ini_options]
