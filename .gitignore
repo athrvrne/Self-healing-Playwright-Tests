@@ -22,3 +22,11 @@ reports/
 
 # Claude Code
 .claude/
+
+# Personal interview-prep material (local only, not part of the package)
+INTERVIEW_PREP.md
+INTERVIEW_PREP.pdf
+MASTER_INTERVIEW_PREP.md
+MASTER_INTERVIEW_PREP.pdf
+generate_pdf.py
+generate_master_pdf.py
