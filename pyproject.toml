@@ -35,8 +35,8 @@ dependencies = [
 anthropic = ["anthropic>=0.28"]
 
 [project.urls]
-Homepage = "https://github.com/atharvarr/pytest-self-healer"
-Issues = "https://github.com/atharvarr/pytest-self-healer/issues"
+Homepage = "https://github.com/athrvrne/Self-healing-Playwright-Tests"
+Issues = "https://github.com/athrvrne/Self-healing-Playwright-Tests/issues"
 
 # ── This is the magic line: registers the plugin with pytest automatically ───
 [project.entry-points."pytest11"]
