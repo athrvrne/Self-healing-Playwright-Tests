@@ -62,6 +62,17 @@ def pytest_addoption(parser):
         help="How many times the LLM may retry a heal with feedback (default: 2)",
     )
     group.addoption(
+        "--selector-cache-file",
+        default="reports/selector_cache.json",
+        help="Path to the persistent selector cache (default: reports/selector_cache.json)",
+    )
+    group.addoption(
+        "--no-selector-cache",
+        action="store_true",
+        default=False,
+        help="Disable the persistent selector cache for this run",
+    )
+    group.addoption(
         "--headless",
         default="true",
         help="Run browser headless: true or false (default: true)",
@@ -96,6 +107,10 @@ async def healing_page(request, healing_report):
     anthropic_key = request.config.getoption("--anthropic-api-key")
     screenshot_dir = request.config.getoption("--screenshot-dir")
     max_heal_attempts = request.config.getoption("--healing-max-attempts")
+    cache_path = (
+        None if request.config.getoption("--no-selector-cache")
+        else request.config.getoption("--selector-cache-file")
+    )
     headless = request.config.getoption("--headless").lower() != "false"
 
     llm = create_provider(
@@ -117,6 +132,7 @@ async def healing_page(request, healing_report):
             report=healing_report,
             screenshot_dir=screenshot_dir,
             max_heal_attempts=max_heal_attempts,
+            cache_path=cache_path,
         )
 
         yield page

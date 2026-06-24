@@ -242,15 +242,55 @@ class HealingEngine:
         report: Optional[HealingReport] = None,
         screenshot_dir: Optional[str] = "reports/screenshots",
         max_heal_attempts: int = 2,
+        cache_path: Optional[str] = None,
     ):
         self.page = page
         self.llm = llm
         self.report = report or HealingReport()
-        self._cache: dict[str, str] = {}
+        # Cache is keyed by (page_url, original_selector) so the same selector
+        # on two different pages never collides.
+        self._cache: dict[tuple, str] = {}
         self.max_heal_attempts = max(1, max_heal_attempts)
         self.screenshot_dir = Path(screenshot_dir) if screenshot_dir else None
         if self.screenshot_dir:
             self.screenshot_dir.mkdir(parents=True, exist_ok=True)
+        # When cache_path is set, the selector map survives across runs.
+        self.cache_path = Path(cache_path) if cache_path else None
+        self._load_cache()
+
+    # ── Persistent selector cache ───────────────────────────────────────────
+
+    def _current_url(self) -> str:
+        try:
+            return self.page.url or ""
+        except Exception:
+            return ""
+
+    def _load_cache(self) -> None:
+        """Load {url: {selector: healed}} from disk into the in-memory map."""
+        if not self.cache_path or not self.cache_path.exists():
+            return
+        try:
+            data = json.loads(self.cache_path.read_text())
+            for url, mapping in data.items():
+                for selector, healed in mapping.items():
+                    self._cache[(url, selector)] = healed
+            logger.info(f"📂 Loaded {len(self._cache)} cached selector(s) from {self.cache_path}")
+        except Exception:
+            logger.warning(f"Could not read selector cache at {self.cache_path}; starting fresh.")
+
+    def _save_cache(self) -> None:
+        """Persist the in-memory map back to disk as nested {url: {selector: healed}}."""
+        if not self.cache_path:
+            return
+        nested: dict[str, dict] = {}
+        for (url, selector), healed in self._cache.items():
+            nested.setdefault(str(url), {})[selector] = healed
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.cache_path.write_text(json.dumps(nested, indent=2))
+        except Exception:
+            logger.warning(f"Could not write selector cache to {self.cache_path}.")
 
     # ── Screenshot helpers ────────────────────────────────────────────────────
 
@@ -304,8 +344,9 @@ class HealingEngine:
     # ── Core find / heal ──────────────────────────────────────────────────────
 
     async def find(self, selector: str, purpose: str, timeout: int = 5000):
-        if selector in self._cache:
-            healed = self._cache[selector]
+        cache_key = (self._current_url(), selector)
+        if cache_key in self._cache:
+            healed = self._cache[cache_key]
             logger.info(f"🔄 Cache hit: '{selector}' -> '{healed}'")
             return self.page.locator(healed)
 
@@ -364,7 +405,8 @@ class HealingEngine:
                 locator = self.page.locator(suggested_selector)
                 await locator.wait_for(state="attached", timeout=timeout)
                 success = True
-                self._cache[original_selector] = suggested_selector
+                self._cache[(self._current_url(), original_selector)] = suggested_selector
+                self._save_cache()
 
                 logger.info(
                     f"✅ Healed! '{original_selector}' -> '{suggested_selector}' "

@@ -139,8 +139,9 @@ def test_ollama_provider_unavailable():
 
 @pytest.mark.asyncio
 async def test_healing_engine_uses_cache():
-    """After first healing, second call for same selector skips LLM."""
+    """A pre-seeded (url, selector) cache entry skips the LLM entirely."""
     mock_page = MagicMock()
+    mock_page.url = "http://test/page"
     mock_page.content = AsyncMock(return_value="<button id='new'>Submit</button>")
 
     good_locator = MagicMock()
@@ -158,7 +159,7 @@ async def test_healing_engine_uses_cache():
     report = HealingReport()
     engine = HealingEngine(page=mock_page, llm=OllamaProvider(), report=report)
 
-    engine._cache["#old"] = "#new"
+    engine._cache[("http://test/page", "#old")] = "#new"
 
     result = await engine.find("#old", "submit button")
     mock_page.locator.assert_called_with("#new")
@@ -520,3 +521,102 @@ async def test_max_attempts_one_means_no_retry():
         await engine.find("#old", "thing")
 
     assert llm.ask.call_count == 1   # exactly one shot, no retry
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Persistent, URL-scoped selector cache (high-impact)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _healing_page_mock(url, healed_selector="#username"):
+    """A mock page that heals any broken selector to `healed_selector`."""
+    page = MagicMock()
+    page.url = url
+    page.content = AsyncMock(return_value=f"<input id='{healed_selector[1:]}'/>")
+
+    def loc(sel):
+        l = MagicMock()
+        if sel == healed_selector:
+            l.wait_for = AsyncMock()
+            l.evaluate = AsyncMock()
+            l.screenshot = AsyncMock()
+        else:
+            l.wait_for = AsyncMock(side_effect=Exception("not found"))
+        return l
+
+    page.locator = MagicMock(side_effect=loc)
+    return page
+
+
+def _healing_llm(healed_selector="#username"):
+    llm = OllamaProvider()
+    llm.ask = MagicMock(
+        return_value=(f'{{"selector": "{healed_selector}", "confidence": "high", "reasoning": "id"}}', 5.0)
+    )
+    return llm
+
+
+@pytest.mark.asyncio
+async def test_cache_hit_is_url_scoped():
+    """Same selector heals independently per page URL; same URL hits cache."""
+    page = _healing_page_mock("https://a.com/login")
+    llm = _healing_llm()
+    engine = HealingEngine(page=page, llm=llm, report=HealingReport(), screenshot_dir=None)
+
+    await engine.find("#user", "username field")        # heals on /login
+    assert llm.ask.call_count == 1
+
+    await engine.find("#user", "username field")        # same URL -> cache hit
+    assert llm.ask.call_count == 1
+
+    page.url = "https://a.com/signup"                   # different URL -> miss
+    await engine.find("#user", "username field")
+    assert llm.ask.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_selector_cache_persists_to_disk_and_reloads(tmp_path):
+    """A heal in one session is reused by a fresh engine without calling the LLM."""
+    cache_file = tmp_path / "selector_cache.json"
+
+    # Session 1 — heals and writes the cache file
+    page1 = _healing_page_mock("https://site/login")
+    llm1 = _healing_llm()
+    engine1 = HealingEngine(
+        page=page1, llm=llm1, report=HealingReport(),
+        screenshot_dir=None, cache_path=str(cache_file),
+    )
+    await engine1.find("#user", "username field")
+    assert llm1.ask.call_count == 1
+    assert cache_file.exists()
+    assert "https://site/login" in cache_file.read_text()
+
+    # Session 2 — fresh engine loads the cache, no LLM call
+    page2 = _healing_page_mock("https://site/login")
+    llm2 = _healing_llm()
+    engine2 = HealingEngine(
+        page=page2, llm=llm2, report=HealingReport(),
+        screenshot_dir=None, cache_path=str(cache_file),
+    )
+    await engine2.find("#user", "username field")
+    llm2.ask.assert_not_called()
+    page2.locator.assert_called_with("#username")
+
+
+@pytest.mark.asyncio
+async def test_no_cache_path_writes_no_file(tmp_path):
+    """With cache_path unset, nothing is persisted to disk."""
+    page = _healing_page_mock("https://site/login")
+    engine = HealingEngine(page=page, llm=_healing_llm(), report=HealingReport(),
+                           screenshot_dir=None, cache_path=None)
+    await engine.find("#user", "username field")
+    assert list(tmp_path.iterdir()) == []   # tmp_path stayed empty
+
+
+def test_corrupt_cache_file_is_ignored(tmp_path):
+    """A malformed cache file must not crash engine construction."""
+    cache_file = tmp_path / "selector_cache.json"
+    cache_file.write_text("{ this is not valid json ")
+    engine = HealingEngine(page=MagicMock(), llm=OllamaProvider(),
+                           report=HealingReport(), screenshot_dir=None,
+                           cache_path=str(cache_file))
+    assert engine._cache == {}   # started fresh, no exception

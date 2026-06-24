@@ -34,6 +34,7 @@ class SelfHealingPage:
         report: Optional[HealingReport] = None,
         screenshot_dir: Optional[str] = "reports/screenshots",
         max_heal_attempts: int = 2,
+        cache_path: Optional[str] = None,
     ):
         self._page = page
         self.report = report or HealingReport()
@@ -43,6 +44,7 @@ class SelfHealingPage:
             report=self.report,
             screenshot_dir=screenshot_dir,
             max_heal_attempts=max_heal_attempts,
+            cache_path=cache_path,
         )
 
     # ── Properties ──────────────────────────────────────────────────────────
