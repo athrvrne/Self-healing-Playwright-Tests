@@ -173,12 +173,25 @@ def _compress_dom(html: str, max_chars: int = 8000) -> str:
     return compressed
 
 
-def _build_prompt(element_purpose: str, original_selector: str, dom_snapshot: str) -> str:
+def _build_prompt(
+    element_purpose: str,
+    original_selector: str,
+    dom_snapshot: str,
+    failed_selectors: Optional[list] = None,
+) -> str:
+    retry_note = ""
+    if failed_selectors:
+        joined = ", ".join(f'"{s}"' for s in failed_selectors)
+        retry_note = (
+            f"\nIMPORTANT: You previously suggested {joined}, which did NOT match "
+            f"any element in this DOM. Do not repeat them — suggest a DIFFERENT selector.\n"
+        )
+
     return f"""You are an expert frontend engineer specializing in test automation.
 
 A Playwright test failed because the CSS selector "{original_selector}" no longer exists in the DOM.
 The element's purpose is: "{element_purpose}"
-
+{retry_note}
 Analyze the following DOM snapshot and find the BEST selector for this element.
 
 DOM SNAPSHOT:
@@ -228,11 +241,13 @@ class HealingEngine:
         llm: LLMProvider,
         report: Optional[HealingReport] = None,
         screenshot_dir: Optional[str] = "reports/screenshots",
+        max_heal_attempts: int = 2,
     ):
         self.page = page
         self.llm = llm
         self.report = report or HealingReport()
         self._cache: dict[str, str] = {}
+        self.max_heal_attempts = max(1, max_heal_attempts)
         self.screenshot_dir = Path(screenshot_dir) if screenshot_dir else None
         if self.screenshot_dir:
             self.screenshot_dir.mkdir(parents=True, exist_ok=True)
@@ -308,25 +323,43 @@ class HealingEngine:
         # 1. BEFORE — capture the broken state
         screenshot_before = await self._screenshot_fullpage(f"BEFORE_{label}")
 
-        # 2. Query the LLM
+        # 2. Compress the DOM once; it doesn't change between retries
         dom_html = await self.page.content()
         compressed_dom = _compress_dom(dom_html)
-        prompt = _build_prompt(purpose, original_selector, compressed_dom)
 
-        logger.info(f"🤖 Querying {self.llm.name}...")
-        raw_response, elapsed_ms = self.llm.ask(prompt)
-
-        parsed = _extract_json(raw_response)
-        suggested_selector = parsed.get("selector") if parsed else None
-        confidence = parsed.get("confidence", "unknown") if parsed else "unknown"
-        reasoning = parsed.get("reasoning", "") if parsed else ""
-
-        # 3. Validate + screenshot
+        # 3. Query the LLM, retrying with feedback if a suggestion doesn't validate
         success = False
+        suggested_selector = None
+        confidence = "unknown"
+        reasoning = ""
         screenshot_after = ""
         screenshot_element = ""
+        failed_selectors: list = []
+        total_elapsed_ms = 0.0
 
-        if suggested_selector:
+        for attempt_num in range(1, self.max_heal_attempts + 1):
+            prompt = _build_prompt(
+                purpose, original_selector, compressed_dom,
+                failed_selectors=failed_selectors,
+            )
+            logger.info(f"🤖 Querying {self.llm.name} (attempt {attempt_num}/{self.max_heal_attempts})...")
+            raw_response, elapsed_ms = self.llm.ask(prompt)
+            total_elapsed_ms += elapsed_ms
+
+            parsed = _extract_json(raw_response)
+            suggested_selector = parsed.get("selector") if parsed else None
+            confidence = parsed.get("confidence", "unknown") if parsed else "unknown"
+            reasoning = parsed.get("reasoning", "") if parsed else ""
+
+            if not suggested_selector:
+                logger.warning(f"⚠️  Attempt {attempt_num}: no selector parsed from response.")
+                continue
+
+            if suggested_selector in failed_selectors:
+                # Model repeated a known-bad selector; no point validating again.
+                logger.warning(f"⚠️  Attempt {attempt_num}: repeated failed selector '{suggested_selector}'.")
+                continue
+
             try:
                 locator = self.page.locator(suggested_selector)
                 await locator.wait_for(state="attached", timeout=timeout)
@@ -335,7 +368,7 @@ class HealingEngine:
 
                 logger.info(
                     f"✅ Healed! '{original_selector}' -> '{suggested_selector}' "
-                    f"[{confidence} confidence] — {reasoning}"
+                    f"[{confidence} confidence, attempt {attempt_num}] — {reasoning}"
                 )
 
                 # Highlight → full-page AFTER → element crop → remove highlight
@@ -343,17 +376,25 @@ class HealingEngine:
                 screenshot_after = await self._screenshot_fullpage(f"AFTER_{label}")
                 screenshot_element = await self._screenshot_element(locator, f"ELEMENT_{label}")
                 await self._remove_highlight(locator)
+                break
 
             except Exception:
-                logger.error(f"❌ Suggested selector '{suggested_selector}' also failed.")
-                screenshot_after = await self._screenshot_fullpage(f"FAILED_{label}")
+                logger.error(
+                    f"❌ Attempt {attempt_num}: suggested selector '{suggested_selector}' "
+                    f"did not match. Retrying with feedback." if attempt_num < self.max_heal_attempts
+                    else f"❌ Suggested selector '{suggested_selector}' also failed."
+                )
+                failed_selectors.append(suggested_selector)
+
+        if not success:
+            screenshot_after = await self._screenshot_fullpage(f"FAILED_{label}")
 
         attempt = HealingAttempt(
             original_selector=original_selector,
             element_purpose=purpose,
             suggested_selector=suggested_selector or "NONE",
             success=success,
-            model_response_time_ms=round(elapsed_ms, 2),
+            model_response_time_ms=round(total_elapsed_ms, 2),
             dom_size_chars=len(compressed_dom),
             screenshot_before=screenshot_before,
             screenshot_after=screenshot_after,
@@ -365,7 +406,8 @@ class HealingEngine:
         if success:
             return self.page.locator(suggested_selector)
 
+        tried = ", ".join(f"'{s}'" for s in failed_selectors) or "none valid"
         raise RuntimeError(
-            f"Self-healing failed for '{original_selector}' (purpose: {purpose}). "
-            f"LLM suggested '{suggested_selector}' which also did not match."
+            f"Self-healing failed for '{original_selector}' (purpose: {purpose}) "
+            f"after {self.max_heal_attempts} attempt(s). Tried: {tried}."
         )

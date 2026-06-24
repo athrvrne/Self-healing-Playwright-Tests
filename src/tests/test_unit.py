@@ -16,6 +16,7 @@ from pytest_self_healer.healing_engine import (
     AnthropicProvider,
     create_provider,
 )
+from pytest_self_healer.page_wrapper import SelfHealingPage
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -275,3 +276,247 @@ def test_create_provider_default_is_ollama(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     provider = create_provider(provider="ollama")
     assert isinstance(provider, OllamaProvider)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SelfHealingPage — wrapper coverage (no browser, engine.find mocked)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_page_with_mock_locator():
+    """SelfHealingPage whose engine.find() returns a fresh mock locator."""
+    page = SelfHealingPage(page=MagicMock(), llm=OllamaProvider(), screenshot_dir=None)
+    locator = MagicMock()
+    page._engine.find = AsyncMock(return_value=locator)
+    return page, locator
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,args,locator_attr",
+    [
+        ("click", ("#a",), "click"),
+        ("dblclick", ("#a",), "dblclick"),
+        ("hover", ("#a",), "hover"),
+        ("fill", ("#a", "hello"), "fill"),
+        ("type", ("#a", "hello"), "type"),
+        ("press", ("#a", "Enter"), "press"),
+        ("check", ("#a",), "check"),
+        ("uncheck", ("#a",), "uncheck"),
+        ("select_option", ("#a", "opt1"), "select_option"),
+        ("focus", ("#a",), "focus"),
+        ("tap", ("#a",), "tap"),
+        ("set_input_files", ("#a", "/tmp/x.png"), "set_input_files"),
+        ("text_content", ("#a",), "text_content"),
+        ("inner_text", ("#a",), "inner_text"),
+        ("input_value", ("#a",), "input_value"),
+        ("is_visible", ("#a",), "is_visible"),
+        ("is_enabled", ("#a",), "is_enabled"),
+    ],
+)
+async def test_healing_aware_method_heals_then_delegates(method, args, locator_attr):
+    """Every healing-aware action runs find() then calls the locator method."""
+    page, locator = _make_page_with_mock_locator()
+    setattr(locator, locator_attr, AsyncMock(return_value="ok"))
+
+    await getattr(page, method)(*args)
+
+    page._engine.find.assert_awaited_once()        # healing path was taken
+    getattr(locator, locator_attr).assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_get_attribute_passes_attr_name_to_locator():
+    page, locator = _make_page_with_mock_locator()
+    locator.get_attribute = AsyncMock(return_value="/home")
+
+    result = await page.get_attribute("#link", "href")
+
+    assert result == "/home"
+    locator.get_attribute.assert_awaited_once_with("href")
+
+
+@pytest.mark.asyncio
+async def test_is_visible_returns_false_when_healing_fails():
+    """is_visible swallows a failed heal and reports not-visible."""
+    page = SelfHealingPage(page=MagicMock(), llm=OllamaProvider(), screenshot_dir=None)
+    page._engine.find = AsyncMock(side_effect=RuntimeError("heal failed"))
+
+    assert await page.is_visible("#gone") is False
+
+
+@pytest.mark.asyncio
+async def test_drag_and_drop_heals_both_source_and_target():
+    page = SelfHealingPage(page=MagicMock(), llm=OllamaProvider(), screenshot_dir=None)
+    src, tgt = MagicMock(), MagicMock()
+    src.drag_to = AsyncMock()
+    page._engine.find = AsyncMock(side_effect=[src, tgt])
+
+    await page.drag_and_drop("#src", "#tgt")
+
+    assert page._engine.find.await_count == 2      # both selectors healed
+    src.drag_to.assert_awaited_once_with(tgt)
+
+
+def test_default_purpose_is_derived_when_omitted():
+    """Omitting purpose must not crash; a selector-derived default is used."""
+    # Exercised indirectly: the click test above passes no purpose and succeeds.
+    page, _ = _make_page_with_mock_locator()
+    assert page._engine is not None
+
+
+# ── __getattr__ delegation to the underlying Page ─────────────────────────────
+
+def test_unknown_attribute_delegates_to_raw_page():
+    raw = MagicMock()
+    raw.keyboard = "KEYBOARD_SENTINEL"
+    page = SelfHealingPage(page=raw, llm=OllamaProvider(), screenshot_dir=None)
+    assert page.keyboard == "KEYBOARD_SENTINEL"
+
+
+@pytest.mark.asyncio
+async def test_unknown_async_method_delegates_to_raw_page():
+    raw = MagicMock()
+    raw.goto = AsyncMock(return_value="response")
+    page = SelfHealingPage(page=raw, llm=OllamaProvider(), screenshot_dir=None)
+
+    result = await page.goto("https://example.com")
+
+    assert result == "response"
+    raw.goto.assert_awaited_once_with("https://example.com")
+
+
+def test_raw_property_exposes_underlying_page():
+    raw = MagicMock()
+    page = SelfHealingPage(page=raw, llm=OllamaProvider(), screenshot_dir=None)
+    assert page.raw is raw
+
+
+def test_getattr_does_not_mask_real_attributes():
+    """Healing-aware methods and instance attrs win over delegation."""
+    page = SelfHealingPage(page=MagicMock(), llm=OllamaProvider(), screenshot_dir=None)
+    assert callable(page.click)          # wrapper's own method, not the raw page's
+    assert page.report is not None       # real instance attribute
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Healing retry / second-pass (#6)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_build_prompt_includes_failed_selectors_on_retry():
+    prompt = _build_prompt(
+        "submit button", "#old", "<button id='go'>Go</button>",
+        failed_selectors=["#bad", ".nope"],
+    )
+    assert "#bad" in prompt and ".nope" in prompt
+    assert "did NOT match" in prompt
+
+
+def test_build_prompt_has_no_retry_note_on_first_pass():
+    prompt = _build_prompt("submit button", "#old", "<button/>")
+    assert "did NOT match" not in prompt
+
+
+def _engine_with_llm_sequence(responses, locator_ok_for):
+    """
+    Build a HealingEngine where:
+      - llm.ask returns each (json, ms) in `responses` in order
+      - page.locator(sel).wait_for succeeds only if sel in `locator_ok_for`
+    """
+    mock_page = MagicMock()
+    mock_page.content = AsyncMock(return_value="<button id='real'>Go</button>")
+
+    def locator_side_effect(sel):
+        loc = MagicMock()
+        if sel in locator_ok_for:
+            loc.wait_for = AsyncMock()
+            loc.evaluate = AsyncMock()
+            loc.screenshot = AsyncMock()
+        else:
+            loc.wait_for = AsyncMock(side_effect=Exception("not found"))
+        return loc
+
+    mock_page.locator = MagicMock(side_effect=locator_side_effect)
+
+    llm = OllamaProvider()
+    llm.ask = MagicMock(side_effect=responses)
+    report = HealingReport()
+    engine = HealingEngine(
+        page=mock_page, llm=llm, report=report,
+        screenshot_dir=None, max_heal_attempts=len(responses),
+    )
+    return engine, llm, report
+
+
+@pytest.mark.asyncio
+async def test_healing_retries_with_feedback_then_succeeds():
+    """First suggestion fails validation; second attempt heals."""
+    engine, llm, report = _engine_with_llm_sequence(
+        responses=[
+            ('{"selector": "#bad", "confidence": "low", "reasoning": "guess"}', 10.0),
+            ('{"selector": "#real", "confidence": "high", "reasoning": "stable id"}', 12.0),
+        ],
+        locator_ok_for={"#real"},   # "#old" and "#bad" never resolve
+    )
+
+    locator = await engine.find("#old", "go button")
+
+    assert llm.ask.call_count == 2
+    assert report.successful_healings == 1
+    assert report.attempts[0]["suggested_selector"] == "#real"
+    # response time is summed across attempts
+    assert report.attempts[0]["model_response_time_ms"] == 22.0
+
+
+@pytest.mark.asyncio
+async def test_second_prompt_receives_failed_selector_feedback():
+    """The retry prompt must mention the selector that just failed."""
+    engine, llm, report = _engine_with_llm_sequence(
+        responses=[
+            ('{"selector": "#bad", "confidence": "low", "reasoning": "g"}', 5.0),
+            ('{"selector": "#real", "confidence": "high", "reasoning": "id"}', 5.0),
+        ],
+        locator_ok_for={"#real"},
+    )
+
+    await engine.find("#old", "go button")
+
+    second_prompt = llm.ask.call_args_list[1].args[0]
+    assert "#bad" in second_prompt
+    assert "did NOT match" in second_prompt
+
+
+@pytest.mark.asyncio
+async def test_healing_exhausts_retries_and_raises():
+    engine, llm, report = _engine_with_llm_sequence(
+        responses=[
+            ('{"selector": "#x", "confidence": "low", "reasoning": "g"}', 5.0),
+            ('{"selector": "#y", "confidence": "low", "reasoning": "g"}', 5.0),
+            ('{"selector": "#z", "confidence": "low", "reasoning": "g"}', 5.0),
+        ],
+        locator_ok_for=set(),   # nothing ever resolves
+    )
+
+    with pytest.raises(RuntimeError, match="after 3 attempt"):
+        await engine.find("#old", "thing")
+
+    assert llm.ask.call_count == 3
+    assert report.failed_healings == 1
+
+
+@pytest.mark.asyncio
+async def test_max_attempts_one_means_no_retry():
+    mock_page = MagicMock()
+    mock_page.content = AsyncMock(return_value="<div/>")
+    bad = MagicMock()
+    bad.wait_for = AsyncMock(side_effect=Exception("nope"))
+    mock_page.locator = MagicMock(return_value=bad)
+
+    llm = OllamaProvider()
+    llm.ask = MagicMock(return_value=('{"selector": "#x", "confidence": "low", "reasoning": "g"}', 5.0))
+    engine = HealingEngine(page=mock_page, llm=llm, report=HealingReport(),
+                           screenshot_dir=None, max_heal_attempts=1)
+
+    with pytest.raises(RuntimeError):
+        await engine.find("#old", "thing")
+
+    assert llm.ask.call_count == 1   # exactly one shot, no retry

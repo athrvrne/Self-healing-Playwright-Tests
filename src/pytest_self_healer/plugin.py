@@ -56,6 +56,12 @@ def pytest_addoption(parser):
         help="Directory for BEFORE/AFTER/ELEMENT healing screenshots",
     )
     group.addoption(
+        "--healing-max-attempts",
+        type=int,
+        default=2,
+        help="How many times the LLM may retry a heal with feedback (default: 2)",
+    )
+    group.addoption(
         "--headless",
         default="true",
         help="Run browser headless: true or false (default: true)",
@@ -89,6 +95,7 @@ async def healing_page(request, healing_report):
     anthropic_model = request.config.getoption("--anthropic-model")
     anthropic_key = request.config.getoption("--anthropic-api-key")
     screenshot_dir = request.config.getoption("--screenshot-dir")
+    max_heal_attempts = request.config.getoption("--healing-max-attempts")
     headless = request.config.getoption("--headless").lower() != "false"
 
     llm = create_provider(
@@ -109,6 +116,7 @@ async def healing_page(request, healing_report):
             llm=llm,
             report=healing_report,
             screenshot_dir=screenshot_dir,
+            max_heal_attempts=max_heal_attempts,
         )
 
         yield page
