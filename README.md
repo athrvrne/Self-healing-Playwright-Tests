@@ -29,8 +29,10 @@ Test runs selector  →  TimeoutError  →  DOM snapshot captured
   LLM returns: { "selector": "#new-id", "confidence": "high" }
         ↓
   New selector validated in Playwright
+        ↓                          ↘ invalid? retry with feedback
+  Test continues ✅                  ("that selector didn't match — try another")
         ↓
-  Test continues ✅  +  Result cached for reuse
+  Result cached to disk, keyed by (url, selector) — reused across runs
 ```
 
 ---
@@ -140,6 +142,14 @@ async def test_checkout(healing_page):
 - Use `data-testid` attributes in your app for stable baseline selectors
 - The LLM favors `data-testid` > `aria-label` > `id` > semantic CSS
 
+**Healing-aware actions:** `click`, `dblclick`, `hover`, `fill`, `type`, `press`,
+`check`, `uncheck`, `select_option`, `focus`, `tap`, `set_input_files`,
+`text_content`, `inner_text`, `input_value`, `get_attribute`, `is_visible`,
+`is_enabled`, `wait_for_selector`, and `drag_and_drop` (which heals both the
+source and the target). Any other Playwright `Page` method (`goto`, `keyboard`,
+`mouse`, `wait_for_load_state`, …) is transparently delegated to the underlying
+page — `SelfHealingPage` is a true drop-in.
+
 ---
 
 ## CLI Options
@@ -153,6 +163,9 @@ async def test_checkout(healing_page):
 | `--anthropic-api-key` | `None` | Falls back to `ANTHROPIC_API_KEY` env var |
 | `--healing-report-dir` | `reports` | Where to write JSON healing reports |
 | `--screenshot-dir` | `reports/screenshots` | Where to write BEFORE/AFTER screenshots |
+| `--healing-max-attempts` | `2` | How many times the LLM may retry a heal with feedback |
+| `--selector-cache-file` | `reports/selector_cache.json` | Persistent selector cache, reused across runs |
+| `--no-selector-cache` | `false` | Disable the persistent cache for this run |
 | `--headless` | `true` | Run browser headless |
 
 ---
@@ -281,9 +294,11 @@ No code changes needed — the runner and pytest integration pick up new cases a
 | **Anthropic as opt-in cloud backend** | Higher accuracy on complex DOMs; useful when RAM is limited |
 | **`auto` provider mode** | Uses Claude if `ANTHROPIC_API_KEY` is set, otherwise Ollama — same command works locally and in CI |
 | **DOM compression** | Strips scripts/styles, keeps semantic attrs. Fits in small model context (~8KB) |
-| **Selector caching** | Avoids repeated LLM calls for the same broken selector in one run |
+| **Persistent, URL-scoped cache** | Keyed by `(url, selector)` so the same selector on different pages never collides; written to disk so a selector healed once is reused across runs, not just within one |
+| **Retry with feedback** | If a suggestion fails validation, the next prompt names the failed selector and asks for a different one — meaningfully lifts success rate on small models |
 | **Confidence scores** | LLM self-reports certainty; useful for alerting on `low` confidence heals |
 | **`purpose` string** | Natural language > brittle heuristics. Tells LLM *why* you want the element |
+| **Automatic passthrough** | Non-selector `Page` APIs are delegated via `__getattr__`, so the wrapper never lags behind Playwright's API |
 | **Evalset separate from tests** | Ground-truth data lives in JSON, not test code — easy to grow and compare across models |
 
 ---
@@ -291,7 +306,8 @@ No code changes needed — the runner and pytest integration pick up new cases a
 ## Extending
 
 - **Swap the LLM**: Change `--ollama-model=mistral` or use `--llm-provider=anthropic` for Claude
-- **Persist the cache**: Serialize `engine._cache` to `reports/selector_cache.json` between runs
+- **Tune retries**: Raise `--healing-max-attempts` on small/local models, lower it to `1` to fail fast
 - **Alert on low confidence**: Check `attempt["confidence"] == "low"` in the report and open a GitHub issue automatically
 - **Grow the evalset**: Add cases to `selector_evalset.json` to cover your app's specific UI patterns
 - **CI accuracy gate**: Run `run_eval.py` in CI and fail the build if accuracy drops below a threshold
+- **Auto-PR on heal**: Use a high-confidence heal as the trigger to open a PR updating the stale selector at its source

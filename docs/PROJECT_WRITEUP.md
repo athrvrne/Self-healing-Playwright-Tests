@@ -41,8 +41,10 @@ The button is still on the page — a developer just renamed
 ## 2. How This Project Solves It
 
 `pytest-self-healer` is a pytest plugin that wraps Playwright's `Page` object.
-Every interaction (`click`, `fill`, `text_content`, etc.) takes an extra
-`purpose` string — a plain-English description of what the element is for.
+Every selector-based interaction (`click`, `fill`, `hover`, `select_option`,
+`drag_and_drop`, … — 20+ healing-aware actions) takes an extra `purpose`
+string — a plain-English description of what the element is for. Any other
+`Page` method is transparently delegated to the underlying page.
 
 **Normal case:** the selector works, nothing changes, zero overhead.
 
@@ -54,9 +56,13 @@ Every interaction (`click`, `fill`, `text_content`, etc.) takes an extra
 4. The LLM returns `{"selector": "...", "confidence": "...", "reasoning": "..."}`
 5. The suggested selector is **validated in the real browser** before it's
    trusted
-6. If valid: the locator is returned, the test continues, the mapping is
-   cached for the rest of the run
-7. Either way, the attempt (success or failure) is recorded into a structured
+6. If it doesn't validate, the engine **retries with feedback** — the next
+   prompt names the failed selector and asks for a different one (up to
+   `--healing-max-attempts`, default 2)
+7. If valid: the locator is returned, the test continues, and the mapping is
+   cached to disk keyed by `(url, selector)` — so the same heal is reused
+   across future runs, not just the current one
+8. Either way, the attempt (success or failure) is recorded into a structured
    JSON report with before/after/element screenshots
 
 The net effect: a developer renames a `data-testid`, and the test suite
@@ -79,17 +85,24 @@ pytest_self_healer/
 ```
 Test calls healing_page.click(selector, purpose)
   → SelfHealingPage delegates to HealingEngine.find()
-    → tries the real Playwright locator first (cheap path)
+    → checks the persistent (url, selector) cache first
+    → tries the real Playwright locator next (cheap path)
     → on TimeoutError: _heal()
         1. screenshot BEFORE
         2. compress DOM (strip <script>/<style>, keep id/class/data-testid/aria-label/...)
-        3. build prompt (selector + purpose + DOM)
-        4. ask LLMProvider (Ollama or Anthropic)
-        5. validate suggested selector in Playwright
-        6. on success: highlight element, screenshot AFTER + ELEMENT, cache mapping
-        7. on failure: screenshot FAILED, raise RuntimeError
-        8. record HealingAttempt → HealingReport
+        3. retry loop, up to max_heal_attempts:
+             a. build prompt (selector + purpose + DOM + any failed selectors)
+             b. ask LLMProvider (Ollama or Anthropic)
+             c. validate suggested selector in Playwright
+             d. invalid → record the failed selector, loop with feedback
+        4. on success: highlight element, screenshot AFTER + ELEMENT,
+           cache mapping under (url, selector) and persist to disk
+        5. on exhaustion: screenshot FAILED, raise RuntimeError
+        6. record HealingAttempt → HealingReport
   → pytest_terminal_summary writes the session's HealingReport to reports/*.json
+
+Non-selector Page APIs (goto, keyboard, mouse, wait_for_load_state, …) are
+delegated to the underlying Page automatically via SelfHealingPage.__getattr__.
 ```
 
 ![Self-Healing Playwright Architecture](architecture.svg)
@@ -146,11 +159,29 @@ disposes.
 `confidence` gives teams a lever for alerting — "low confidence heals" can be
 routed to a human even when the heal technically succeeded.
 
-### 4.7 In-memory, session-scoped selector cache
-A dict of `{original_selector: healed_selector}`. If 20 tests in one run all
-click the same stale login button, the LLM is called once, not 20 times.
+### 4.7 Persistent, URL-scoped selector cache
+A map of `{(url, selector): healed_selector}`, loaded from
+`reports/selector_cache.json` at start-up and rewritten on each successful
+heal. Two wins over a naive selector→selector dict: (a) the `(url, selector)`
+key means the same selector on two different pages can never collide, and
+(b) persisting to disk means a selector healed once is reused across runs —
+the steady-state LLM cost drops to near-zero, not just within a single run.
+Disable with `--no-selector-cache`.
 
-### 4.8 pytest-native integration via entry points
+### 4.8 Retry with feedback on validation failure
+A single LLM shot can miss, especially on small local models. When a
+suggestion fails to validate, `_heal()` loops (up to `--healing-max-attempts`)
+and feeds the failed selector(s) back into the next prompt — *"you suggested
+X, which did NOT match; pick something different."* This raises success rate
+without changing models.
+
+### 4.9 Complete passthrough via `__getattr__`
+Only selector-based actions need wrapping. Everything else
+(`goto`, `keyboard`, `mouse`, `context`, `wait_for_load_state`, …) is
+delegated to the underlying `Page` through `__getattr__`, so the wrapper is a
+true drop-in and never lags behind Playwright's API surface.
+
+### 4.10 pytest-native integration via entry points
 Rather than a standalone CLI or a separate runner, the plugin hooks into
 `pytest_addoption`, fixtures, and `pytest_terminal_summary` — the same
 extension points every pytest user already knows. Once installed via PyPI,
@@ -167,7 +198,7 @@ it requires **no project-level configuration**.
 | **Abstract Base Class for providers** | Forces inheritance; every new provider must subclass and the base class becomes a coupling point. `Protocol` gives the same guarantee with structural typing and zero coupling. |
 | **Send raw, uncompressed DOM to the LLM** | Overflows small-model context windows, produces hallucinated selectors, slow and expensive on cloud models. |
 | **Trust the LLM's selector without validation** | One wrong heal = clicking the wrong button in checkout. Validation in Playwright is non-negotiable. |
-| **Persist cache to disk from day one** | Adds complexity (file locking across parallel workers, invalidation) before proving the in-memory version's value. Deliberately deferred — see Future Features. |
+| **Persist cache to disk from day one** | Deliberately deferred until the in-memory version proved its value — *since implemented* (§4.7): the cache now persists to `reports/selector_cache.json`, keyed by `(url, selector)`. |
 | **Separate CLI tool instead of pytest plugin** | Would require teams to run a second process and parse its output separately. pytest plugin = drop-in, uses existing CI invocation. |
 | **Ship as a `conftest.py` users copy into their repo** (original structure) | Works, but every project needs manual setup and gets out of sync with upstream fixes. Packaging as a real `pytest11` entry point means `pip install` + version pinning, like any other plugin. |
 
@@ -180,10 +211,10 @@ it requires **no project-level configuration**.
 | Local LLM default | Privacy, $0 cost, offline CI | 1–5s latency vs ~300ms cloud; lower ceiling accuracy than GPT-4-class models |
 | DOM compression to 8K chars | Fits small-model context, faster | Heuristic — could theoretically strip the target element's only distinguishing context on huge pages |
 | `purpose` string required for best results | Big accuracy win, self-documenting tests | Extra discipline from test authors; vague purposes degrade accuracy |
-| In-memory cache only | Simple, no I/O, no locking | Re-heals the same selector every fresh CI run |
+| Persistent `(url, selector)` cache on disk | Heals reused across runs; no cross-page collisions | Stale entries possible if a page legitimately changes — mitigated by deleting `reports/selector_cache.json` or `--no-selector-cache` |
 | Regex-based JSON extraction (`_extract_json`) | Handles markdown-fenced / chatty LLM responses without a full parser | Fails on nested JSON (not expected for this response shape, but a real constraint) |
-| Validate-before-trust | Zero false "successful" heals reach the test | Adds one extra Playwright round-trip per heal attempt |
-| Healing-aware methods limited to `click/fill/text_content/is_visible/get_attribute/wait_for_selector` | Covers the vast majority of test interactions | `hover`, `select_option`, `check/uncheck`, drag-drop bypass healing entirely |
+| Validate-before-trust + retry with feedback | Zero false "successful" heals; higher success rate | Each attempt adds one Playwright round-trip + one LLM call (bounded by `--healing-max-attempts`) |
+| 20+ healing-aware actions + `__getattr__` passthrough | Covers virtually all interactions; wrapper never lags Playwright | A handful of niche page-level helpers still operate on the raw page |
 | `pytest11` entry point packaging | Zero-config install for any pytest project | Requires the `pytest_self_healer` package name/version to be carefully maintained on PyPI |
 
 ---
@@ -221,15 +252,21 @@ prioritizable ticket.
 
 ## 8. What I'd Do Differently / Future Features
 
+### Shipped since the first cut
+- ✅ **Persistent, `(url, selector)`-keyed selector cache** (§4.7) — heals
+  now survive across runs and never collide across pages.
+- ✅ **Expanded healing-aware coverage** — 20+ actions including `hover`,
+  `select_option`, `check`/`uncheck`, `press`, `type`, `dblclick`, and
+  `drag_and_drop` (heals both ends), plus `__getattr__` passthrough for
+  everything else (§4.9).
+- ✅ **Retry with feedback** (§4.8) — a failed suggestion triggers a second
+  pass that tells the model what didn't work.
+
 ### Near-term
-- **Persist the selector cache to disk** (`reports/selector_cache.json`,
-  reload at session start) — biggest single ROI improvement not yet done.
-  Cache key should become `(url, selector)` instead of just `selector` to
-  avoid cross-page collisions.
-- **Expand healing-aware coverage** to `hover`, `select_option`, `check`,
-  `uncheck`, and drag-drop — currently these bypass healing entirely.
 - **Make `max_tokens` configurable** for the Anthropic provider — currently
   hardcoded to 256.
+- **Cache invalidation signal**: timestamp/version cache entries so a page
+  that legitimately changed can expire its stale heals automatically.
 
 ### Medium-term
 - **Async / non-blocking heal**: fire the LLM call in the background while

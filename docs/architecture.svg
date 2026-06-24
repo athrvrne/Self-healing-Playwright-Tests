@@ -38,8 +38,8 @@
 <!-- HealingEngine.find -->
 <rect class="box-accent" x="40" y="230" width="220" height="70" rx="8"/>
 <text class="title" x="55" y="255">HealingEngine.find()</text>
-<text class="sub" x="55" y="274">try original selector first</text>
-<text class="sub" x="55" y="290">(5s timeout)</text>
+<text class="sub" x="55" y="274">check cache → try original</text>
+<text class="sub" x="55" y="290">selector (5s timeout)</text>
 
 <path class="arrow" d="M260,255 L330,255"/>
 <text class="label" x="270" y="245">works?</text>
@@ -75,7 +75,7 @@
 <!-- Step 3: build prompt -->
 <rect class="box" x="60" y="560" width="220" height="50" rx="8"/>
 <text class="title" x="72" y="582">3. Build prompt</text>
-<text class="sub" x="72" y="598">selector + purpose + DOM</text>
+<text class="sub" x="72" y="598">selector + purpose + DOM (+ past fails)</text>
 
 <path class="arrow" d="M280,585 L330,585"/>
 
@@ -97,13 +97,19 @@
 <text class="title" x="72" y="667">4. Validate selector</text>
 <text class="sub" x="72" y="683">re-locate in Playwright</text>
 
+<!-- Retry loop: invalid suggestion → build prompt again with feedback -->
+<path class="arrow" style="stroke-dasharray: 4 3;" d="M60,670 C30,670 30,585 56,585"/>
+<text class="label" x="14" y="628" style="font-size: 10px;">retry</text>
+<text class="label" x="6" y="642" style="font-size: 10px;">w/ feedback</text>
+
 <path class="arrow" d="M170,695 L170,715"/>
 
 <!-- right side: cache + report -->
 <path class="arrow" d="M280,670 L580,670"/>
-<rect class="box-accent" x="585" y="380" width="190" height="60" rx="8"/>
-<text class="title" x="600" y="405">Selector cache</text>
-<text class="sub" x="600" y="423">{original → healed}</text>
+<rect class="box-accent" x="585" y="375" width="190" height="72" rx="8"/>
+<text class="title" x="600" y="398">Selector cache</text>
+<text class="sub" x="600" y="416">{(url, selector) → healed}</text>
+<text class="sub" x="600" y="432">persisted; reused across runs</text>
 
 <rect class="box-accent" x="585" y="455" width="190" height="60" rx="8"/>
 <text class="title" x="600" y="480">HealingReport</text>
